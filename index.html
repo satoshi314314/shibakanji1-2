@@ -122,6 +122,15 @@
         .tg-pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
         .tg-ans { position: absolute; inset: 0; display: grid; place-items: center; font-size: 200px; line-height: 1; color: #e11d48; opacity: .28; }
         .tg-ans[hidden] { display: none; }
+        .tg-mark { position: absolute; inset: -9%; z-index: 3; pointer-events: none; overflow: visible; }
+        .tg-mark circle { fill: none; stroke: #e11d48; stroke-width: 13; stroke-linecap: round; stroke-dasharray: 600; stroke-dashoffset: 600; animation: tgDraw .45s ease-out forwards; filter: drop-shadow(0 2px 0 rgba(255,255,255,.8)); }
+        .tg-mark path { fill: none; stroke: #2563eb; stroke-width: 12; stroke-linecap: round; stroke-dasharray: 160; stroke-dashoffset: 160; animation: tgDraw .2s ease-out forwards; }
+        .tg-mark path + path { animation-delay: .18s; }
+        @keyframes tgDraw { to { stroke-dashoffset: 0; } }
+        .tg-mark-label { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); z-index: 4; font-weight: 900; font-size: 15px; white-space: nowrap; background: #fff; border: 2px solid currentColor; border-radius: 999px; padding: 1px 12px; animation: tgPop .35s cubic-bezier(.2,1.6,.4,1); }
+        @keyframes tgPop { from { transform: translateX(-50%) scale(.3); opacity: 0; } }
+        .tg-pad.tg-shake { animation: tgShake .35s; }
+        @keyframes tgShake { 20%,60% { transform: translateX(-8px); } 40%,80% { transform: translateX(8px); } }
         .rp-tm { border: 2px solid #e2e8f0; background: #f8fafc; border-radius: 14px; padding: 8px 4px; font-weight: 900; font-size: 14px; line-height: 1.2; min-height: 48px; }
         .rp-tm small { display: block; font-weight: 700; font-size: 11px; color: #94a3b8; }
         .rp-tm.on { background: #fde68a; border-color: #d97706; color: #78350f; } .rp-tm.on small { color: #92400e; }
@@ -4271,20 +4280,32 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             const q = currentQuestion;
             let res;
             try { res = kcJudge(tgStrokes, q.k); } catch (e) { console.error(e); res = { ok: false, top: '' }; }
-            if (res.ok) { document.getElementById('tgAns').hidden = false; judgeAnswer(true); return; }
+            if (res.ok) { tgShowMark(true); judgeAnswer(true); return; }
             tgTries++;
             if (tgTries < 2) {
                 playSound('wrong');
+                const pad = document.getElementById('tgPad');
+                if (pad) { pad.classList.remove('tg-shake'); void pad.offsetWidth; pad.classList.add('tg-shake'); }
                 showFeedback(`おしい！${res.top ? `「${res.top}」に 見えたよ。` : ''}もういっかい かいてみよう（あと1かい）`, 'text-amber-600');
                 tegakiClear();
                 return;
             }
-            document.getElementById('tgAns').hidden = false;
+            tgShowMark(false);
             judgeAnswer(false);
+        }
+        // 大きな ◯（せいかい）／ ✕ を マスの 上に かく
+        function tgShowMark(ok) {
+            const pad = document.getElementById('tgPad');
+            if (!pad) return;
+            document.getElementById('tgAns').hidden = ok;   // まちがいの ときは うすく 正しい字を 見せる
+            pad.querySelectorAll('.tg-mark,.tg-mark-label').forEach(e => e.remove());
+            pad.insertAdjacentHTML('beforeend', ok
+                ? '<svg class="tg-mark" viewBox="0 0 200 200"><circle cx="100" cy="100" r="88" transform="rotate(-100 100 100)"/></svg>'
+                : '<svg class="tg-mark" viewBox="0 0 200 200" style="inset:18%"><path d="M30 30 L170 170"/><path d="M170 30 L30 170"/></svg><div class="tg-mark-label text-blue-600">こたえは これ</div>');
         }
         function tegakiGiveUp() {
             if (!currentQuestion || answerLocked) return;
-            document.getElementById('tgAns').hidden = false;
+            tgShowMark(false);
             judgeAnswer(false);
         }
 
@@ -4314,6 +4335,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                 currentCombo = 0;
                 document.getElementById('comboCounter').textContent = 0;
                 playSound('wrong');
+                const pad = document.getElementById('tgPad');
+                if (pad) { pad.classList.remove('tg-shake'); void pad.offsetWidth; pad.classList.add('tg-shake'); }
                 showFeedback(`おしい！こたえは ${q.w.word}（${q.w.yomi}）`, 'text-rose-500');
                 qBox.classList.add('wrong-flash');
                 setTimeout(() => qBox.classList.remove('wrong-flash'), 300);
