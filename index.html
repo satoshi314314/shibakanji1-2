@@ -3063,7 +3063,21 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         function tegakiUndo() { tgStrokes.pop(); tgRedraw(); }
 
         // ---------- てがきの じどうまるつけ ----------
-        let kcReady = false;
+        let kcReady = false; const kcIdx = {};
+        // せんの むきを そろえる（右から左・下から上に かいても おなじに あつかう）
+        function kcFixDir(st) {
+            return st.map(s => {
+                if (s.length < 2) return s;
+                const a = s[0], b = s[s.length - 1], dx = b[0] - a[0], dy = b[1] - a[1];
+                return ((Math.abs(dx) > 1.5 * Math.abs(dy) && dx < 0) || (Math.abs(dy) > 1.5 * Math.abs(dx) && dy < 0)) ? s.slice().reverse() : s;
+            });
+        }
+        function kcFineDist(f, j) {
+            const p = KanjiCanvas.refPatterns[j][2];
+            let m = KanjiCanvas.getMap(p, f, KanjiCanvas.initialDistance);
+            m = KanjiCanvas.completeMap(p, f, KanjiCanvas.wholeWholeDistance, m);
+            return KanjiCanvas.computeWholeDistanceWeighted(p, f, m) / Math.min(f.length, p.length);
+        }
         function kcLoad() {
             if (kcReady) return;
             KanjiCanvas.refPatterns = KC_PATTERNS.split('|').map(x => {
@@ -3075,27 +3089,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                 });
                 return [k, st.length, st];
             });
+            KanjiCanvas.refPatterns.forEach((p, i) => { p[2] = kcFixDir(p[2]); kcIdx[p[0]] = i; });
             kcReady = true;
         }
         const KC_SCHOOL = '像経情象絶厚賞状喜解容技術適許可複構桜銅破修復眼停祖準備貿易際潔質報告属確識因造似限留現接応勢河歴史幹招句常序武士資査性非総測舎往演刊肥製謝罪暴防鉱績志航夢編険断境態逆判圧得比政興示張個支迷在独弁検提寄余仏貸効条件保評価賛妻混雑略採禁能過程豊布減護再増証責任統酸素設授紀財脈織築旧規則貯型液基額故婦救格職移墓義殺貧版述仮飼綿居永久毒営犯講師精慣囲益災枝費税制衛耕損粉均輸団務快燃率領導堂視砂腹段並降認洗異純射背捨舌乱域誌映拡展蔵訪我承蒸処就臨従恩裁律脳臓腸肺胃私密呼吸存刻激簡机難疑券障派警署銭勤諸供収納枚染宣暮探座幼著権尊庁装届沿冊宇宙俳誤幕晩模窓延論樹覧値源退厳優推貴策縮棒熟尺寸揮痛批傷若閉遺翌縦頂忠誠敵蚕己除仁泉裏系盟欲株善班危割否至宅糖紅卵乳創奏誕困看筋盛骨巻宝郷敬秘聖絹拝鋼亡干衆郵賃孝預穀俵訳忘暖詞朗胸片劇将皇后陛憲党閣革宗垂層磁操補担姿討専潮針穴灰奮済大小一二三四五六七八九十子空男女手天青見学校虫文字正山水雨上下日木田川林森月車人中力竹出火休金土本犬早目名夕町百円千糸気玉村白音赤生耳王口年草貝入右足石左立花先読雪言行南書絵図分方春思記曜肉話聞黄色黒太毛高風晴多形長数体近同今会社刀切内店姉妹線汽海回歩魚広前元岩教光知考室組後丸点買友羽雲夏公園通万頭鳥朝顔毎家当間昼半電外声楽親父母兄弟午夜国語算紙来時帰何里食明池週番東京古寺西止道場台新船米秋合活理作馬画用首細角工科鳴戸麦茶地市自歌心答野原冬星少走交遠強才門弓矢谷北牛引売弱計直';   // 1・2・5・6年の かんじ（にている字を ◯に しないため）
         // かいたせん（[[x,y],...] の あつまり）から、ちかい字を じゅんに かえす
-        function kcRecognize(strokes) {
+        function kcRecognize(strokes, target) {
             kcLoad();
-            KanjiCanvas['recordedPattern_tg'] = strokes.map(s => s.slice());
+            KanjiCanvas['recordedPattern_tg'] = kcFixDir(strokes.map(s => s.slice()));
             const mn = KanjiCanvas.momentNormalize('tg');
             const f = KanjiCanvas.extractFeatures(mn, 20.);
             const c = KanjiCanvas.coarseClassification(f);
-            return KanjiCanvas.fineClassification(f, c).trim().split(/\s+/).filter(Boolean);
+            const fine = [];
+            for (let i = 0; i < Math.min(c.length, 100); i++) {
+                const j = c[i][0], n = KanjiCanvas.refPatterns[j][1];
+                if (f.length < n + 2 && f.length > n - 3) fine.push([KanjiCanvas.refPatterns[j][0], kcFineDist(f, j)]);
+            }
+            fine.sort((x, y) => x[1] - y[1]);
+            const dt = target && kcIdx[target] !== undefined ? kcFineDist(f, kcIdx[target]) : Infinity;
+            return { r: fine.map(x => x[0]), best: fine.length ? fine[0][1] : Infinity, dt };
         }
-        // まるつけの きまり：1ばんめに こたえの字が 出たら ◯。
-        // 2・3ばんめでも、1ばんめが 小学校の この アプリの かんじで なければ ◯（字の かたちが すこし くずれていても みとめる）。
-        // にている べつの かんじ（ひつじとまつ など）を かいたときは ✕ に なる。
+        // まるつけの きまり
+        //  ・1ばんめに こたえの字が 出たら ◯
+        //  ・2〜3ばんめでも、1ばんめが この アプリの かんじで ない／かくすうが こたえと おなじで 1ばんめと ちがう なら ◯
+        //  ・それいがいでも、こたえの字との ちかさが 1ばんめと ほぼ おなじ（1.18ばい いない）なら ◯（字の かたちが くずれていても みとめる）
         function kcJudge(strokes, target) {
-            const r = kcRecognize(strokes);
+            const { r, best, dt } = kcRecognize(strokes, target);
             const i = r.indexOf(target);
-            const nOf = k => { const p = KanjiCanvas.refPatterns.find(x => x[0] === k); return p ? p[1] : 0; };
-            // かくすうが こたえの字と ぴったりで、1ばんめの 字とは ちがう ときも ◯（大と犬、おもとおん など てんの うむで まよった とき）
-            const ok = i === 0 || (i > 0 && i < 3 && (!KC_SCHOOL.includes(r[0]) || (strokes.length === nOf(target) && nOf(r[0]) !== strokes.length)));
+            const nOf = k => { const j = kcIdx[k]; return j === undefined ? 0 : KanjiCanvas.refPatterns[j][1]; };
+            const ok = i === 0
+                || (i > 0 && i < 3 && (!KC_SCHOOL.includes(r[0]) || (strokes.length === nOf(target) && nOf(r[0]) !== strokes.length)))
+                || dt <= best * 1.18;
             return { ok, top: r[0] || '' };
         }
 
@@ -4282,11 +4306,11 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             try { res = kcJudge(tgStrokes, q.k); } catch (e) { console.error(e); res = { ok: false, top: '' }; }
             if (res.ok) { tgShowMark(true); judgeAnswer(true); return; }
             tgTries++;
-            if (tgTries < 2) {
+            if (tgTries < 3) {
                 playSound('wrong');
                 const pad = document.getElementById('tgPad');
                 if (pad) { pad.classList.remove('tg-shake'); void pad.offsetWidth; pad.classList.add('tg-shake'); }
-                showFeedback(`おしい！${res.top ? `「${res.top}」に 見えたよ。` : ''}もういっかい かいてみよう（あと1かい）`, 'text-amber-600');
+                showFeedback(`おしい！${res.top ? `「${res.top}」に 見えたよ。` : ''}もういっかい かいてみよう（あと${3 - tgTries}かい）`, 'text-amber-600');
                 tegakiClear();
                 return;
             }
