@@ -110,6 +110,11 @@
         #cqQ .q-sent { font-size: 24px; }
         .q-sent .bx { font-size: .62em !important; vertical-align: .15em !important; padding: .35em .25em !important; }
         #cqQ .kt { color: #e11d48; text-decoration: underline 3px; text-underline-offset: 7px; }
+        /* 10もんごとの ふくしゅう */
+        #gameScreen.review-on #progressBar { background: linear-gradient(90deg, #fbbf24, #f97316); }
+        #gameScreen.review-on #questionBox { border-color: #fbbf24; background: #fffbeb; }
+        #gameScreen.review-on #workModeBadge { background: #fef3c7; color: #b45309; }
+        #gameScreen.review-on #fastHint, #gameScreen.review-on #raceTrackBox { display: none !important; }
         .kc-btn { position: relative; min-height: 66px; padding: 6px 8px; border-radius: 18px; border: 3px solid #c7d2fe; background: #fff; color: #1e293b; }
         .kc-btn:hover { background: #eef2ff; }
         .kc-no { position: absolute; left: 8px; top: 4px; font: 800 10px 'M PLUS Rounded 1c', sans-serif; color: #a5b4fc; }
@@ -260,6 +265,17 @@
             <div id="countdownCat" class="w-20 h-20 anim-cat-idle rounded-full overflow-hidden bg-indigo-50 border-4 border-indigo-200"></div>
             <p id="countdownSubtext" class="text-xs font-black text-indigo-600">おしごと じゅんび！</p>
             <div id="countdownNumber" class="text-6xl font-black text-violet-600 font-mono min-h-[80px] flex items-center justify-center">3</div>
+        </div>
+    </div>
+
+    <!-- 10もんごとの ふくしゅう -->
+    <div id="reviewOverlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex-col items-center justify-center p-4">
+        <div class="bg-white/95 border-4 border-amber-300 rounded-3xl p-6 text-center shadow-2xl space-y-3 max-w-xs w-full flex flex-col items-center">
+            <div id="reviewCat" class="w-20 h-20 anim-cat-idle rounded-full overflow-hidden bg-amber-50 border-4 border-amber-200"></div>
+            <p id="reviewTitle" class="text-xl font-black text-amber-600">📖 ふくしゅうタイム！</p>
+            <p id="reviewText" class="text-sm font-black text-slate-700 leading-relaxed"></p>
+            <p id="reviewNote" class="text-[10px] font-bold text-slate-400"></p>
+            <button id="reviewGoBtn" type="button" onclick="reviewOverlayGo()" class="btn-pop w-full py-3 bg-amber-500 hover:bg-amber-600 text-white font-black text-base rounded-2xl border-2 border-amber-400">やってみる！</button>
         </div>
     </div>
 
@@ -3173,6 +3189,13 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         let raceRaf = null;
         let currentQuestion = null;
         let answerLocked = false;
+        // ---------- 10もんごとの ふくしゅう ----------
+        const REVIEW_EVERY = 10;
+        let workSeq = 0;              // やめる・やりなおしで ふえる（のこった タイマーを むしするため）
+        let blockMisses = [];         // いまの 10もんで まちがえた 問題
+        let reviewMode = false, reviewQueue = [], reviewItems = [], reviewIdx = 0;
+        let reviewAfter = null, reviewStartedAt = 0, reviewPrevBadge = '', reviewOverlayStep = '';
+        let reviewLog = [];           // このおしごとで ふくしゅうした 結果
         let currentShopCategory = 'food';
 
         // ==================== しょきか ====================
@@ -4112,6 +4135,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             questionQueue = generateQuestions(type, unit);
             currentQuestionIndex = 0;
             sessionResults = [];
+            resetReview();
             currentCombo = 0;
             maxComboInSession = 0;
             userInput = '';
@@ -4154,6 +4178,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         function retryCurrentWork() { startWork(currentWorkType, currentTargetDan); }
 
         function abortGame() {
+            resetReview();
             stopTimers();
             switchTab('work');
         }
@@ -4333,8 +4358,160 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             judgeAnswer(false);
         }
 
+        // ==================== 10もんごとの ふくしゅう ====================
+        // 10もん とくごとに、その10もんで まちがえた 問題だけを もういちど 出す。
+        // ・ふくしゅうでは おきゅうりょう・コンボ・タマゴ・にがての記録は かわらない
+        // ・ふくしゅうでも まちがえたら、さいごに もう1回だけ 出す（それでも ちがったら こたえを 見せて つぎへ）
+        // ・ふくしゅうの 時間は タイム（スピードランキング）に 入れない
+        function resetReview() {
+            workSeq++;
+            blockMisses = [];
+            reviewMode = false; reviewQueue = []; reviewItems = []; reviewIdx = 0;
+            reviewAfter = null; reviewOverlayStep = '';
+            reviewLog = [];
+            const ov = document.getElementById('reviewOverlay');
+            if (ov) { ov.classList.add('hidden'); ov.classList.remove('flex'); }
+            const gs = document.getElementById('gameScreen');
+            if (gs) gs.classList.remove('review-on');
+        }
+
+        function endOfBlock() {
+            if (blockMisses.length) { startReview(loadNextQuestion); return; }
+            if (currentQuestionIndex < questionQueue.length) showToast('🎉 10もん ぜんぶ せいかい！このまま すすもう');
+            loadNextQuestion();
+        }
+
+        function showReviewOverlay(step, text, note, btn, mood) {
+            reviewOverlayStep = step;
+            const lv = getCatLevelInfo(gameData.catExp).level;
+            document.getElementById('reviewCat').innerHTML = catView({ stage: lv, mood, breed: getActiveBreed(), accessory: gameData.equippedAccessory, faceOnly: true });
+            document.getElementById('reviewTitle').textContent = step === 'intro' ? '📖 ふくしゅうタイム！' : '📖 ふくしゅう おわり！';
+            document.getElementById('reviewText').textContent = text;
+            document.getElementById('reviewNote').textContent = note;
+            document.getElementById('reviewGoBtn').textContent = btn;
+            const ov = document.getElementById('reviewOverlay');
+            ov.classList.remove('hidden');
+            ov.classList.add('flex');
+        }
+
+        function startReview(after) {
+            stopTimers();
+            reviewMode = true;
+            reviewAfter = after;
+            reviewStartedAt = performance.now();
+            reviewItems = blockMisses.map(q => ({ q, tries: 0, ok: false }));
+            blockMisses = [];
+            reviewQueue = reviewItems.slice();
+            reviewIdx = 0;
+            currentQuestion = null;
+            answerLocked = true;
+            const badge = document.getElementById('workModeBadge');
+            reviewPrevBadge = badge.textContent;
+            badge.textContent = '📖 ふくしゅうタイム';
+            document.getElementById('gameScreen').classList.add('review-on');
+            document.getElementById('tenkey').innerHTML = '';
+            const n = reviewItems.length;
+            playSound('count');
+            showReviewOverlay('intro', `まちがえた ${n}もんを もういちど やってみよう。ここで おぼえれば もう だいじょうぶ！`, '※ ふくしゅうでは おきゅうりょうは ふえないよ', 'やってみる！', 'curious');
+        }
+
+        function reviewOverlayGo() {
+            const ov = document.getElementById('reviewOverlay');
+            if (ov.classList.contains('hidden')) return;
+            ov.classList.add('hidden');
+            ov.classList.remove('flex');
+            playSound('tap');
+            if (reviewOverlayStep === 'intro') showReviewQuestion();
+            else if (reviewOverlayStep === 'done') endReview();
+        }
+
+        function showReviewQuestion() {
+            if (!reviewMode) return;
+            if (reviewIdx >= reviewQueue.length) { finishReview(); return; }
+            const item = reviewQueue[reviewIdx];
+            const q = item.q;
+            if (q.choices) q.choices = shuffled(q.choices);   // えらぶ ばしょは かえる
+            currentQuestion = q;
+            answerLocked = false;
+            questionStartTime = performance.now();
+            document.getElementById('questionProgress').textContent = `ふくしゅう ${reviewIdx + 1}/${reviewQueue.length}`;
+            document.getElementById('progressBar').style.width = `${(reviewIdx / reviewQueue.length) * 100}%`;
+            const u = UN[q.o.u];
+            document.getElementById('qTag').textContent = `${uname(u)} ${u.name}`;
+            document.getElementById('qWord').innerHTML = q.html;
+            document.getElementById('qAsk').textContent = (item.tries ? 'もういっかい！ ' : '') + q.ask;
+            const pad = document.getElementById('tenkey');
+            if (q.type === 'tegaki') { pad.innerHTML = tegakiPadHtml(q.k); setupTegakiPad(); }
+            else pad.innerHTML = choiceButtonsHtml(q, 'answerChoice');
+            const fbEl = document.getElementById('feedbackMessage');
+            fbEl.classList.remove('opacity-100');
+            fbEl.classList.add('opacity-0');
+        }
+
+        function reviewJudge(ok) {
+            answerLocked = true;
+            const q = currentQuestion;
+            const item = reviewQueue[reviewIdx];
+            const tegaki = q.type === 'tegaki';
+            if (tegaki) { const b = document.getElementById('tgBtns'); if (b) b.querySelectorAll('button').forEach(x => x.disabled = true); }
+            const qBox = document.getElementById('questionBox');
+            const word = q.w.word, yomi = q.w.yomi;
+            item.tries++;
+            if (ok) {
+                item.ok = true;
+                playSound('correct');
+                showFeedback(`⭕ おぼえたね！ ${word}（${yomi}）`, 'text-emerald-600');
+                qBox.classList.add('correct-flash');
+                setTimeout(() => qBox.classList.remove('correct-flash'), 300);
+            } else {
+                const more = item.tries < 2;
+                if (more) reviewQueue.push(item);   // さいごに もう1回
+                playSound('wrong');
+                const pad = document.getElementById('tgPad');
+                if (pad) { pad.classList.remove('tg-shake'); void pad.offsetWidth; pad.classList.add('tg-shake'); }
+                showFeedback(`こたえは ${word}（${yomi}）` + (more ? ' あとで もういっかい でるよ' : ''), 'text-rose-500');
+                qBox.classList.add('wrong-flash');
+                setTimeout(() => qBox.classList.remove('wrong-flash'), 300);
+            }
+            reviewIdx++;
+            const seq = workSeq;
+            setTimeout(() => { if (seq === workSeq) showReviewQuestion(); }, ok ? (tegaki ? 1100 : 700) : (tegaki ? 2200 : 1600));
+        }
+
+        function finishReview() {
+            currentQuestion = null;
+            answerLocked = true;
+            document.getElementById('tenkey').innerHTML = '';
+            document.getElementById('progressBar').style.width = '100%';
+            reviewItems.forEach(it => reviewLog.push({ k: it.q.k, word: it.q.w.word, ok: it.ok }));
+            const n = reviewItems.length, okN = reviewItems.filter(it => it.ok).length;
+            const allOk = okN === n;
+            playSound(allOk ? 'finish' : 'tap');
+            const last = reviewAfter === finishWork || currentQuestionIndex >= questionQueue.length;
+            const text = allOk ? `${n}もん ぜんぶ おぼえたね！かんぺきだワン！` : `${n}もんちゅう ${okN}もん おぼえたよ。まちがえた かんじは つぎも でやすくなるよ`;
+            showReviewOverlay('done', text, '', last ? 'けっかを みる' : 'つぎへ すすむ', allOk ? 'happy' : 'curious');
+        }
+
+        function endReview() {
+            reviewMode = false;
+            reviewOverlayStep = '';
+            document.getElementById('gameScreen').classList.remove('review-on');
+            document.getElementById('workModeBadge').textContent = reviewPrevBadge;
+            if (currentWorkType !== 'race') {
+                // ふくしゅうの 時間は タイムに 入れない
+                startTime += performance.now() - reviewStartedAt;
+                timerInterval = setInterval(() => {
+                    document.getElementById('liveTimer').textContent = ((performance.now() - startTime) / 1000).toFixed(1);
+                }, 50);
+            }
+            const after = reviewAfter;
+            reviewAfter = null;
+            if (after) after();
+        }
+
         function judgeAnswer(ok) {
             if (!currentQuestion || answerLocked) return;
+            if (reviewMode) { reviewJudge(ok); return; }
             answerLocked = true;
             const q = currentQuestion;
             const elapsedMs = performance.now() - questionStartTime;
@@ -4366,10 +4543,14 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                 setTimeout(() => qBox.classList.remove('wrong-flash'), 300);
                 recordStat(q.k, elapsedMs, true);
                 sessionResults.push({ k: q.k, word: q.w.word, yomi: q.w.yomi, timeMs: elapsedMs, correct: false, fast: false });
+                blockMisses.push(q);
                 if (race) raceOnAnswer(false, false);
             }
             currentQuestionIndex++;
-            setTimeout(loadNextQuestion, ok ? (tegaki ? 1100 : 500) : (tegaki ? 2200 : 1500));
+            // 10もんごと（と さいご）に ふくしゅう。レースは ゴールしてから
+            const blockEnd = currentWorkType !== 'race' && (currentQuestionIndex % REVIEW_EVERY === 0 || currentQuestionIndex >= questionQueue.length);
+            const seq = workSeq;
+            setTimeout(() => { if (seq === workSeq) (blockEnd ? endOfBlock : loadNextQuestion)(); }, ok ? (tegaki ? 1100 : 500) : (tegaki ? 2200 : 1500));
         }
 
         // むかしの なまえ（キーボードの Enter など）
@@ -4547,7 +4728,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
             if (race.overlayAt && !race.finishCalled && now - race.overlayAt > 2800) {
                 race.finishCalled = true;
-                finishWork();
+                if (blockMisses.length) { stopTimers(); startReview(finishWork); }
+                else finishWork();
             }
         }
 
@@ -5662,15 +5844,23 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             const weakBox = document.getElementById('sessionWeakList');
             weakBox.innerHTML = '';
             const slowItems = sessionResults.filter(r => (currentWorkType !== 'tegaki' && r.timeMs > 5000) || !r.correct);
+            const reviewedOk = new Set(reviewLog.filter(r => r.ok).map(r => r.word));
             if (slowItems.length === 0) {
                 weakBox.innerHTML = `<span class="text-xs font-bold text-emerald-600">🎉 ぜんぶ クリア！かんぺきだワン！</span>`;
             } else {
                 slowItems.forEach(item => {
                     const tag = document.createElement('span');
                     tag.className = 'px-2 py-0.5 bg-white border text-xs font-black rounded-lg ' + (item.correct ? 'border-violet-300 text-violet-600' : 'border-rose-300 text-rose-600');
-                    tag.innerHTML = `<span class="kj text-sm">${escapeHtml(item.word)}</span>（${escapeHtml(item.yomi)}）${item.correct ? ` ${(item.timeMs / 1000).toFixed(1)}s` : ' ✗'}`;
+                    tag.innerHTML = `<span class="kj text-sm">${escapeHtml(item.word)}</span>（${escapeHtml(item.yomi)}）${item.correct ? ` ${(item.timeMs / 1000).toFixed(1)}s` : (reviewedOk.has(item.word) ? ' ✗→⭕' : ' ✗')}`;
                     weakBox.appendChild(tag);
                 });
+            }
+            if (reviewLog.length) {
+                const n = reviewLog.length, ok = reviewLog.filter(r => r.ok).length;
+                const line = document.createElement('p');
+                line.className = 'w-full text-[11px] font-black text-amber-600 mt-1';
+                line.textContent = `📖 ふくしゅうで おぼえた：${ok} / ${n}もん`;
+                weakBox.appendChild(line);
             }
             window.scrollTo(0, 0);
         }
@@ -5924,6 +6114,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
                 }
                 if (document.getElementById('gameScreen').classList.contains('hidden')) {
                     if (e.key === 'Enter' && !document.getElementById('nameModal').classList.contains('hidden')) saveUserName();
+                    return;
+                }
+                if (!document.getElementById('reviewOverlay').classList.contains('hidden')) {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reviewOverlayGo(); }
                     return;
                 }
                 if (e.key >= '1' && e.key <= '4') { e.preventDefault(); pressKey(e.key); }
